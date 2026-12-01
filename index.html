@@ -20,7 +20,7 @@
 .empty-state{grid-column:1/-1;padding:20px;border:1px dashed #a8bcb5;border-radius:12px;color:#52645d}
 @media(max-width:600px){.category-panel,.subcategory-panel{padding:12px}.view-buttons button{flex:1 1 140px}.filter-buttons button{font-size:14px}}
 
-/* Tarjetas fotográficas V2.2 */
+/* Tarjetas fotográficas V2.3 */
 .place{padding:0;overflow:hidden;display:flex;flex-direction:column}
 .place-media{position:relative;margin:0;aspect-ratio:16/9;background:#e4ebe4;overflow:hidden}
 .place-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 60%}
@@ -35,7 +35,7 @@
 <h2 id="stay-title">¿Dónde te alojas?</h2><p class="stay-help" id="stay-help">Selecciona tu alojamiento para personalizar tu guía.</p><div class="stays" id="stays" role="group" aria-labelledby="stay-title" aria-describedby="stay-help"></div><p id="stay-live" class="stay-help" aria-live="polite"></p>
 <h2>Explora Riobamba</h2><div class="controls"><input id="q" type="search" placeholder="Buscar un lugar…" aria-label="Buscar lugar"></div><div id="view-buttons" class="filter-buttons view-buttons" role="group" aria-label="Tipo de recomendaciones"></div><section class="category-panel" aria-labelledby="cat-heading"><h3 id="cat-heading">Categorías</h3><div id="cat-buttons" class="filter-buttons" role="group" aria-labelledby="cat-heading"></div></section><section id="sub-panel" class="subcategory-panel" aria-labelledby="sub-heading" hidden><h3 id="sub-heading">Subcategorías</h3><p id="sub-context"></p><div id="sub-buttons" class="filter-buttons sub-buttons" role="group" aria-labelledby="sub-heading"></div></section>
 
-<h2>Recomendaciones</h2><p id="sync" role="status">Cargando datos de Aura Andina…</p><button id="reload" class="secondary" type="button">Actualizar recomendaciones</button><p id="count" aria-live="polite"></p><div id="grid" class="grid"></div></main><footer>Aura Andina · Riobamba · Ecuador<br>Versión 2.2</footer><button id="installApp" class="secondary" hidden style="display:none;margin:12px auto">Instalar Aura Andina</button><p id="installHelp" hidden style="text-align:center;font-size:14px;padding:0 16px"></p><script>
+<h2>Recomendaciones</h2><p id="sync" role="status">Cargando datos de Aura Andina…</p><button id="reload" class="secondary" type="button">Actualizar recomendaciones</button><p id="count" aria-live="polite"></p><div id="grid" class="grid"></div></main><footer>Aura Andina · Riobamba · Ecuador<br>Versión 2.3</footer><button id="installApp" class="secondary" hidden style="display:none;margin:12px auto">Instalar Aura Andina</button><p id="installHelp" hidden style="text-align:center;font-size:14px;padding:0 16px"></p><script>
 (()=>{let promptEvent;const btn=document.getElementById('installApp'),help=document.getElementById('installHelp');
 const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 if(!standalone()){btn.hidden=false;btn.style.display='block';}
@@ -55,7 +55,46 @@ let manuallySelected=false;
 let stays=[],data=[],current=null,groups=[],subgroups=[],selectedCat="",selectedSub="",featuredOnly=true;
 const norm=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const safe=v=>/^https:\/\//i.test(v||'')?v:'';
-function coords(x){const m=x.url.match(/\/maps\/search\/(-?\d+\.\d+),(-?\d+\.\d+)/);return m?[+m[1],+m[2]]:null}
+function coordinate(v){
+ const text=String(v??'').trim().replace(',','.');
+ if(!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(text))return NaN;
+ return Number(text);
+}
+function validPair(lat,lon){
+ const a=coordinate(lat),b=coordinate(lon);
+ return Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180?[a,b]:null;
+}
+function coords(x){
+ const explicit=validPair(x.lat,x.lon);if(explicit)return explicit;
+ try{
+  const u=new URL(x.url),path=decodeURIComponent(u.pathname);
+  const pair=v=>{const m=String(v||'').match(/^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*$/);return m?validPair(m[1],m[2]):null};
+  const fromPath=path.match(/\/maps\/(?:search|place)\/([^/]+)/);
+  if(fromPath){const c=pair(fromPath[1]);if(c)return c}
+  for(const key of ['query','q','destination']){const c=pair(u.searchParams.get(key));if(c)return c}
+  const pin=decodeURIComponent(u.pathname+u.search).match(/!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)(?=!|$|[&#])/);
+  if(pin)return validPair(pin[1],pin[2]);
+ }catch(e){}
+ return null;
+}
+function distanceKm(origin,point){
+ if(!origin||!point)return Infinity;
+ const rad=Math.PI/180, dlat=(point[0]-origin[0])*rad, dlon=(point[1]-origin[1])*rad;
+ const a=Math.sin(dlat/2)**2+Math.cos(origin[0]*rad)*Math.cos(point[0]*rad)*Math.sin(dlon/2)**2;
+ return 6371*2*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))));
+}
+const failedPhotos=new Set();
+function imageURL(x){
+ try{const u=new URL(String(x.photo||'').trim());return u.protocol==='https:'?u.href:null}catch(e){return null}
+}
+function sortRecommendations(list,origin){
+ const ranked=list.map((x,index)=>{
+  const url=imageURL(x);
+  return {x,index,featured:x.destacado===true,hasPhoto:!!url&&!failedPhotos.has(url),distance:distanceKm(origin,coords(x))}
+ });
+ ranked.sort((a,b)=>Number(b.featured)-Number(a.featured)||Number(b.hasPhoto)-Number(a.hasPhoto)||(a.distance===b.distance?0:a.distance-b.distance)||a.index-b.index);
+ return ranked.map(r=>r.x);
+}
 function photo(x){return x.photo==='nocturna'?photos[1]:x.photo==='diurna'?photos[0]:safe(x.photo)||photos[0]}
 function name(x){return x.name==='Marcador'?(x.categories[0]||'Lugar')+' · marcador':x.name}
 function stay(i, manual=false){
@@ -67,15 +106,15 @@ function stay(i, manual=false){
  $('stay-actions').hidden=!x.url&&!x.airbnb;
  document.querySelectorAll('.stay').forEach((b,j)=>{b.classList.toggle('active',i===j);b.setAttribute('aria-pressed',String(i===j));b.querySelector('.stay-status').textContent=i===j?'✓ Alojamiento seleccionado':'Seleccionar alojamiento'});
  $('stay-live').textContent='Tu alojamiento: '+x.name;
+ if(manual)render();
 }
-function placeImage(x){
- let src;
- try{const u=new URL(String(x.photo||'').trim());if(u.protocol!=='https:')return null;src=u.href}catch(e){return null}
+function placeImage(x,onFailure){
+ const src=imageURL(x);if(!src||failedPhotos.has(src))return null;
  const fig=document.createElement('figure');fig.className='place-media';fig.style.display='none';
  const img=document.createElement('img');img.loading='eager';img.decoding='async';img.alt=x.name;
  const cap=document.createElement('figcaption');cap.textContent='Fotografía del lugar';
  img.onload=()=>{fig.style.display=''};
- img.onerror=()=>{fig.remove()};
+ img.onerror=()=>{failedPhotos.add(src);fig.remove();if(onFailure)onFailure()};
  fig.append(img,cap);img.src=src;return fig;
 }
 function load(result){
@@ -115,17 +154,25 @@ function render(){
  const q=norm($('q').value.trim());
  const scoped=featuredOnly===null;
  const onlyFeatured=featuredOnly===true;
- const list=data.filter(x=>(!onlyFeatured||x.destacado===true)&&(!selectedCat||x.groupIds.includes(selectedCat))&&(!selectedSub||x.subIds.includes(selectedSub))&&norm([x.name,...x.categories,...x.groupIds.map(id=>groups.find(g=>g.id===id)?.name||''),...x.notes].join(' ')).includes(q)).sort((a,b)=>Number(b.destacado===true)-Number(a.destacado===true));
- $('count').textContent=list.length+(list.length===1?' lugar':' lugares')+(scoped?' · Destacados primero':onlyFeatured?' · Destacados':'');$('grid').replaceChildren();
+ const matches=data.filter(x=>(!onlyFeatured||x.destacado===true)&&(!selectedCat||x.groupIds.includes(selectedCat))&&(!selectedSub||x.subIds.includes(selectedSub))&&norm([x.name,...x.categories,...x.groupIds.map(id=>groups.find(g=>g.id===id)?.name||''),...x.notes].join(' ')).includes(q));
+ const selectedStay=stays.find(x=>x.id===current),origin=selectedStay?coords(selectedStay):null;
+ const list=sortRecommendations(matches,origin);
+ const cards=new Map();
+ function reorderCards(){
+  const grid=$('grid');
+  if(!cards.size||![...cards.values()].every(el=>el.parentNode===grid))return;
+  for(const x of sortRecommendations(matches,origin)){const el=cards.get(x);if(el)grid.append(el)}
+ }
+ $('count').textContent=list.length+(list.length===1?' lugar':' lugares')+(onlyFeatured?' · Destacados':' · Destacados primero')+(origin?' · Fotos y cercanía desde tu alojamiento':' · Fotos primero; selecciona un alojamiento para ordenar por cercanía');$('grid').replaceChildren();
  if(!list.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent=onlyFeatured?'No hay recomendaciones destacadas para esta selección.':'No hay recomendaciones para esta selección.';$('grid').append(empty)}
  for(const x of list){
- const el=document.createElement('article');el.className='place';const media=placeImage(x);if(media)el.append(media);
+ const el=document.createElement('article');el.className='place';const media=placeImage(x,reorderCards);if(media)el.append(media);
  const body=document.createElement('div');body.className='place-body';
  const t=document.createElement('div');t.className='tag'+(x.destacado?' featured-tag':'');t.textContent=(x.destacado?'★ Destacado · ':'')+x.categories.join(' · ');
  const heading=document.createElement('h3');heading.textContent=name(x);body.append(t,heading);
  for(const note of x.notes){const p=document.createElement('p');p.textContent=note;body.append(p)}
  if(x.url){const action=document.createElement('div');action.className='place-action';const a=document.createElement('a');a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Cómo llegar ↗';action.append(a);body.append(action)}
- el.append(body);$('grid').append(el)
+ el.append(body);cards.set(x,el);$('grid').append(el)
  }
 }
 
@@ -163,12 +210,12 @@ function transform(raw){
  const categorias=cats.map(r=>({id:hierarchical?r.ID:r.Nombre,name:r.Nombre,icon:r.Icono||''})).filter(g=>g.id);
  const parents=new Set(categorias.map(g=>g.id));
  const subcategorias=hierarchical?rows['Subcategorías'].filter(r=>active(r.Activo)&&r.ID&&r.Nombre&&parents.has(r['ID categoría'])).sort(order).map(r=>({id:r.ID,parent:r['ID categoría'],name:r.Nombre,icon:r.Icono,alias:r['Nombre anterior']})):[];
- const alojamientos=rows.Alojamientos.filter(r=>active(r.Activo)&&r.Nombre).sort(order).map(r=>({id:r.ID,name:r.Nombre,url:safe(r['Google Maps']),airbnb:safe(r.Airbnb),photo:r.Foto,categories:['Alojamientos'],notes:[]}));
+ const alojamientos=rows.Alojamientos.filter(r=>active(r.Activo)&&r.Nombre).sort(order).map(r=>({id:r.ID,name:r.Nombre,url:safe(r['Google Maps']),airbnb:safe(r.Airbnb),photo:r.Foto,lat:r.Latitud,lon:r.Longitud,categories:['Alojamientos'],notes:[]}));
  const recomendaciones=rows.Recomendaciones.filter(r=>active(r.Activo)&&r.Nombre).sort((a,b)=>Number(active(b.Destacado))-Number(active(a.Destacado))||order(a,b)).map(r=>{
  const tokens=r['Categorías'].split('|').map(s=>s.trim()).filter(Boolean);
  const matches=s=>tokens.some(t=>t===s.id||norm(t)===norm(s.name)||(s.alias&&norm(t)===norm(s.alias)));
  const ss=subcategorias.filter(matches),gg=categorias.filter(g=>matches(g)||ss.some(s=>s.parent===g.id));
- return {id:r.ID,name:r.Nombre,url:safe(r['Google Maps']),categories:[...new Set([...ss.map(s=>s.name),...gg.filter(g=>!ss.some(s=>s.parent===g.id)).map(g=>g.name)])],groupIds:gg.map(g=>g.id),subIds:ss.map(s=>s.id),notes:r.Notas.split(/\r?\n/).filter(Boolean),destacado:active(r.Destacado),photo:(r.Foto_URL||'').trim()||(r.Foto||'').trim()}
+ return {id:r.ID,name:r.Nombre,url:safe(r['Google Maps']),categories:[...new Set([...ss.map(s=>s.name),...gg.filter(g=>!ss.some(s=>s.parent===g.id)).map(g=>g.name)])],groupIds:gg.map(g=>g.id),subIds:ss.map(s=>s.id),notes:r.Notas.split(/\r?\n/).filter(Boolean),destacado:active(r.Destacado),lat:r.Latitud,lon:r.Longitud,photo:(r.Foto_URL||'').trim()||(r.Foto||'').trim()}
  }).filter(r=>r.groupIds.length);
  const config=Object.fromEntries(rows['Configuración'].filter(r=>['titulo','mensaje','eslogan','foto_predeterminada'].includes(r.Clave)).map(r=>[r.Clave,r.Valor]));
  return {alojamientos,recomendaciones,categorias,subcategorias,config};
@@ -186,7 +233,7 @@ async function refresh(){
  const response=await fetch('./data/guia.json',{cache:'no-store',signal:controller.signal});
  if(!response.ok)throw new Error('HTTP '+response.status);
  const payload=await response.json();
- const result=transform(payload.raw);load(result);
+ const result=transform(payload.raw);failedPhotos.clear();load(result);
  $('sync').textContent=payload.updated_at?'Información actualizada · '+new Date(payload.updated_at).toLocaleString('es-EC',{timeZone:'America/Guayaquil'}):'Mostrando la copia inicial publicada.';
  try{localStorage.setItem('aura-sheets-v1',JSON.stringify({raw:payload.raw}))}catch(e){}
  }catch(e){$('sync').textContent='No se pudo consultar la guía publicada. Se conserva la copia disponible.';console.error(e)}
