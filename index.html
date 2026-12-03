@@ -20,11 +20,22 @@
 .empty-state{grid-column:1/-1;padding:20px;border:1px dashed #a8bcb5;border-radius:12px;color:#52645d}
 @media(max-width:600px){.category-panel,.subcategory-panel{padding:12px}.view-buttons button{flex:1 1 140px}.filter-buttons button{font-size:14px}}
 
-/* Tarjetas fotográficas V2.4 */
+/* Tarjetas fotográficas V2.5 */
 .place{padding:0;overflow:hidden;display:flex;flex-direction:column}
 .place-media{position:relative;margin:0;aspect-ratio:16/9;background:#e4ebe4;overflow:hidden}
 .place-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 60%}
 .place-media figcaption{position:absolute;bottom:8px;left:8px;right:auto;max-width:calc(100% - 16px);background:#173a32e8;color:white;font-size:11px;padding:5px 8px;border-radius:6px}
+
+.place-media[hidden],.photo-controls[hidden]{display:none}
+.place-media{touch-action:pan-y}
+.place-media .photo-controls{position:absolute;inset:0;pointer-events:none}
+.photo-controls button{pointer-events:auto;position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;padding:0;border-radius:50%;background:#173a32e8;color:white;font-size:27px;line-height:1;display:grid;place-items:center}
+.photo-controls button:first-child{left:8px}
+.photo-controls button:nth-child(2){right:8px}
+.photo-controls button:focus-visible{outline:3px solid white;outline-offset:2px}
+.photo-controls .photo-count{position:absolute;bottom:8px;right:8px;color:white;background:#173a32e8;border-radius:6px;font-size:12px;padding:5px 8px}
+.place-media figcaption{max-width:calc(100% - 90px)}
+
 .place-body{padding:16px;display:flex;flex-direction:column;flex:1;align-items:flex-start}
 .place-body .tag{color:#41695d}.place-body .featured-tag{font-weight:700;color:#89501e}
 .place-body p{margin:6px 0 12px}.place-body a{margin-top:auto;align-self:stretch;text-align:center}
@@ -46,7 +57,7 @@
 <h2 id="stay-title">¿Dónde te alojas?</h2><p class="stay-help" id="stay-help">Selecciona tu alojamiento para personalizar tu guía.</p><div class="stays" id="stays" role="group" aria-labelledby="stay-title" aria-describedby="stay-help"></div><p id="stay-live" class="stay-help" aria-live="polite"></p>
 <h2>Explora Riobamba</h2><div class="controls"><input id="q" type="search" placeholder="Buscar un lugar…" aria-label="Buscar lugar"></div><div id="view-buttons" class="filter-buttons view-buttons" role="group" aria-label="Tipo de recomendaciones"></div><section class="category-panel" aria-labelledby="cat-heading"><h3 id="cat-heading">Categorías</h3><div id="cat-buttons" class="filter-buttons" role="group" aria-labelledby="cat-heading"></div></section><section id="sub-panel" class="subcategory-panel" aria-labelledby="sub-heading" hidden><h3 id="sub-heading">Subcategorías</h3><p id="sub-context"></p><div id="sub-buttons" class="filter-buttons sub-buttons" role="group" aria-labelledby="sub-heading"></div></section>
 
-<h2>Recomendaciones</h2><p id="sync" role="status">Cargando datos de Aura Andina…</p><button id="reload" class="secondary" type="button">Actualizar recomendaciones</button><p id="count" aria-live="polite"></p><div id="grid" class="grid"></div></main><footer>Aura Andina · Riobamba · Ecuador<br>Versión 2.4</footer><button id="installApp" class="secondary" hidden style="display:none;margin:12px auto">Instalar Aura Andina</button><p id="installHelp" hidden style="text-align:center;font-size:14px;padding:0 16px"></p><section class="share-section" aria-label="Compartir la guía">
+<h2>Recomendaciones</h2><p id="sync" role="status">Cargando datos de Aura Andina…</p><button id="reload" class="secondary" type="button">Actualizar recomendaciones</button><p id="count" aria-live="polite"></p><div id="grid" class="grid"></div></main><footer>Aura Andina · Riobamba · Ecuador<br>Versión 2.5</footer><button id="installApp" class="secondary" hidden style="display:none;margin:12px auto">Instalar Aura Andina</button><p id="installHelp" hidden style="text-align:center;font-size:14px;padding:0 16px"></p><section class="share-section" aria-label="Compartir la guía">
 <button id="shareApp" class="share-button" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.4 6.6-3.8M8.7 13.6l6.6 3.8"/></svg>Compartir Aura Andina</button>
 <div class="share-fallback" id="shareFallback" hidden><label for="shareLink">Enlace público de la guía</label><input id="shareLink" type="url" readonly value="https://ofi-aplicaciones.github.io/aura-andina/"><button id="copyShareLink" class="secondary" type="button">Copiar enlace</button></div>
 <p class="share-status" id="shareStatus" role="status" aria-live="polite"></p>
@@ -136,13 +147,16 @@ function distanceKm(origin,point){
  return 6371*2*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))));
 }
 const failedPhotos=new Set();
-function imageURL(x){
- try{const u=new URL(String(x.photo||'').trim());return u.protocol==='https:'?u.href:null}catch(e){return null}
-}
+ function imageURLs(x){
+  const urls=(Array.isArray(x.photos)?x.photos:[x.photo]).map(value=>{
+   try{const u=new URL(String(value||'').trim());return u.protocol==='https:'?u.href:null}catch(e){return null}
+  }).filter(Boolean);
+  return [...new Set(urls)].slice(0,3);
+ }
 function sortRecommendations(list,origin){
  const ranked=list.map((x,index)=>{
-  const url=imageURL(x);
-  return {x,index,featured:x.destacado===true,hasPhoto:!!url&&!failedPhotos.has(url),distance:distanceKm(origin,coords(x))}
+  const urls=imageURLs(x);
+  return {x,index,featured:x.destacado===true,hasPhoto:urls.some(url=>!failedPhotos.has(url)),distance:distanceKm(origin,coords(x))}
  });
  ranked.sort((a,b)=>Number(b.featured)-Number(a.featured)||Number(b.hasPhoto)-Number(a.hasPhoto)||(a.distance===b.distance?0:a.distance-b.distance)||a.index-b.index);
  return ranked.map(r=>r.x);
@@ -160,15 +174,60 @@ function stay(i, manual=false){
  $('stay-live').textContent='Tu alojamiento: '+x.name;
  if(manual)render();
 }
-function placeImage(x,onFailure){
- const src=imageURL(x);if(!src||failedPhotos.has(src))return null;
- const fig=document.createElement('figure');fig.className='place-media';fig.style.display='none';
- const img=document.createElement('img');img.loading='eager';img.decoding='async';img.alt=x.name;
- const cap=document.createElement('figcaption');cap.textContent='Fotografía del lugar';
- img.onload=()=>{fig.style.display=''};
- img.onerror=()=>{failedPhotos.add(src);fig.remove();if(onFailure)onFailure()};
- fig.append(img,cap);img.src=src;return fig;
-}
+ function placeImage(x,onFailure){
+  const urls=imageURLs(x).filter(url=>!failedPhotos.has(url));if(!urls.length)return null;
+  const fig=document.createElement('figure');fig.className='place-media';fig.hidden=true;
+  fig.setAttribute('aria-label','Fotografías de '+name(x));
+  const cap=document.createElement('figcaption');cap.textContent='Fotografía del lugar';
+  const controls=document.createElement('div');controls.className='photo-controls';controls.hidden=true;
+  const prev=document.createElement('button'),next=document.createElement('button'),count=document.createElement('span');
+  prev.type=next.type='button';prev.textContent='‹';next.textContent='›';
+  prev.setAttribute('aria-label','Fotografía anterior');next.setAttribute('aria-label','Fotografía siguiente');
+  count.className='photo-count';count.setAttribute('aria-live','polite');controls.append(prev,next,count);
+  fig.append(cap,controls);
+  const loaded=new Map();let currentURL=null,observer=null,secondaryStarted=false;
+  function available(){return urls.filter(url=>loaded.has(url))}
+  function update(){
+   const good=available();if(!good.length)return;
+   if(!good.includes(currentURL))currentURL=good[0];
+   const img=loaded.get(currentURL);img.alt=name(x)+' · fotografía '+(good.indexOf(currentURL)+1);
+   const old=fig.querySelector('img');if(old!==img){if(old)old.remove();fig.prepend(img)}
+   controls.hidden=good.length<2;
+   count.textContent=(good.indexOf(currentURL)+1)+' / '+good.length;
+   fig.hidden=false;
+  }
+  function move(delta){const good=available();if(good.length<2)return;currentURL=good[(good.indexOf(currentURL)+delta+good.length)%good.length];update()}
+  prev.onclick=()=>move(-1);next.onclick=()=>move(1);
+  let start=null;
+  fig.addEventListener('touchstart',e=>{if(e.touches.length===1&&!e.target.closest('button'))start=[e.touches[0].clientX,e.touches[0].clientY];else start=null},{passive:true});
+  fig.addEventListener('touchend',e=>{if(!start)return;const t=e.changedTouches[0],dx=t.clientX-start[0],dy=t.clientY-start[1];start=null;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.3)move(dx<0?1:-1)},{passive:true});
+  fig.addEventListener('touchcancel',()=>{start=null},{passive:true});
+  fig.addEventListener('keydown',e=>{if(controls.hidden)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowRight'?1:-1)}});
+  function fetchPhoto(url,done){
+   if(failedPhotos.has(url)){done(false);return}
+   const img=new Image();img.decoding='async';img.draggable=false;
+   img.onload=()=>{loaded.set(url,img);done(true)};
+   img.onerror=()=>{failedPhotos.add(url);done(false)};
+   img.src=url;
+  }
+  function first(i){
+   if(i>=urls.length){fig.remove();if(onFailure)onFailure();return}
+   fetchPhoto(urls[i],ok=>{
+    if(!ok){first(i+1);return}
+    currentURL=urls[i];update();
+    if(i===urls.length-1)return;
+    function rest(){
+     if(secondaryStarted)return;secondaryStarted=true;if(observer)observer.disconnect();
+     if(!fig.isConnected)return;
+     for(const url of urls.slice(i+1))fetchPhoto(url,ok=>{if(ok)update()});
+    }
+    // Las fotografías adicionales se solicitan solo cuando la tarjeta se acerca a la pantalla.
+    if('IntersectionObserver' in window){observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))rest()},{rootMargin:'200px'});observer.observe(fig)}
+    else rest();
+   });
+  }
+  first(0);return fig;
+ }
 function load(result){
 
  const old=current;stays=result.alojamientos;data=result.recomendaciones;
@@ -267,7 +326,7 @@ function transform(raw){
  const tokens=r['Categorías'].split('|').map(s=>s.trim()).filter(Boolean);
  const matches=s=>tokens.some(t=>t===s.id||norm(t)===norm(s.name)||(s.alias&&norm(t)===norm(s.alias)));
  const ss=subcategorias.filter(matches),gg=categorias.filter(g=>matches(g)||ss.some(s=>s.parent===g.id));
- return {id:r.ID,name:r.Nombre,url:safe(r['Google Maps']),categories:[...new Set([...ss.map(s=>s.name),...gg.filter(g=>!ss.some(s=>s.parent===g.id)).map(g=>g.name)])],groupIds:gg.map(g=>g.id),subIds:ss.map(s=>s.id),notes:r.Notas.split(/\r?\n/).filter(Boolean),destacado:active(r.Destacado),lat:r.Latitud,lon:r.Longitud,photo:(r.Foto_URL||'').trim()||(r.Foto||'').trim()}
+ return {id:r.ID,name:r.Nombre,url:safe(r['Google Maps']),categories:[...new Set([...ss.map(s=>s.name),...gg.filter(g=>!ss.some(s=>s.parent===g.id)).map(g=>g.name)])],groupIds:gg.map(g=>g.id),subIds:ss.map(s=>s.id),notes:r.Notas.split(/\r?\n/).filter(Boolean),destacado:active(r.Destacado),lat:r.Latitud,lon:r.Longitud,photos:[r.Foto_URL||r.Foto_1_URL||r.Foto||'',r.Foto_2_URL||'',r.Foto_3_URL||'']}
  }).filter(r=>r.groupIds.length);
  const config=Object.fromEntries(rows['Configuración'].filter(r=>['titulo','mensaje','eslogan','foto_predeterminada'].includes(r.Clave)).map(r=>[r.Clave,r.Valor]));
  return {alojamientos,recomendaciones,categorias,subcategorias,config};
